@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#101722" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="LevelDetector" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
+  <link rel="apple-touch-icon" href="/static/icon.svg" />
+  <title>AI Level Detector — Mobile PWA</title>
+  <style>
+    :root {
+      --bg: #0b111a;
+      --panel: #101722;
+      --card: #152232;
+      --border: #273b52;
+      --text: #e6eff8;
+      --muted: #8da2b8;
+      --bull: #55e2ad;
+      --bear: #ff7180;
+      --warn: #ffd166;
+      --accent: #4fc3f7;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding-bottom: 24px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand img { width: 28px; height: 28px; border-radius: 6px; }
+    .brand h1 { margin: 0; font-size: 16px; letter-spacing: 0.4px; }
+    .brand span { font-size: 11px; color: var(--muted); }
+    .hdr-right { display: flex; align-items: center; gap: 8px; }
+    #installBtn {
+      display: none;
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    #statusText { font-size: 11px; color: var(--bull); font-weight: 600; }
+
+    .alert-banner {
+      margin: 10px 12px 6px;
+      background: var(--card);
+      border: 1px solid #2c4966;
+      border-radius: 10px;
+      padding: 8px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+    }
+    .alert-tag {
+      background: #1c3048;
+      color: var(--warn);
+      padding: 3px 7px;
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .alert-msg { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+    .alert-banner.long { background: #12352b; border-color: #1ea97c; color: var(--bull); }
+    .alert-banner.short { background: #3a1722; border-color: #e05268; color: #ff8fa0; }
+    .clear-btn {
+      background: #26384d;
+      color: var(--text);
+      border: none;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 6px 12px 10px;
+      align-items: center;
+    }
+    select, button.ctrl-btn {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    button.refresh-btn {
+      background: #188862;
+      border-color: #1fa376;
+      color: #fff;
+      cursor: pointer;
+    }
+    .price-pill {
+      margin-left: auto;
+      background: var(--card);
+      border: 1px solid #2c4966;
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-weight: 800;
+      font-size: 14px;
+      color: var(--bull);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      padding: 0 12px;
+    }
+    @media (min-width: 900px) {
+      .grid { grid-template-columns: 1.55fr 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 12px;
+      letter-spacing: 0.6px;
+      color: var(--accent);
+      text-transform: uppercase;
+    }
+    canvas#chartCanvas {
+      width: 100%;
+      height: 340px;
+      background: #121d2b;
+      border-radius: 8px;
+      display: block;
+    }
+    .kv { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid #1a2838; font-size: 13px; }
+    .kv:last-child { border-bottom: none; }
+    .tf-pills { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .tf-pill {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 8px;
+      font-size: 12px;
+      display: flex;
+      justify-content: space-between;
+      font-weight: 700;
+    }
+    .bull { color: var(--bull); }
+    .bear { color: var(--bear); }
+    .warn { color: var(--warn); }
+    .muted { color: var(--muted); }
+    .zone-row {
+      background: var(--card);
+      border-radius: 8px;
+      padding: 7px 9px;
+      margin-bottom: 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .ios-tip {
+      margin: 10px 12px 0;
+      padding: 9px 12px;
+      background: #132030;
+      border: 1px dashed #335275;
+      border-radius: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img src="/static/icon.svg" alt="Icon" />
+      <div>
+        <h1>AI LEVEL DETECTOR</h1>
+        <span>Mobile PWA • Live Futures Levels</span>
+      </div>
+    </div>
+    <div class="hdr-right">
+      <button id="installBtn" type="button">Install App</button>
+      <span id="statusText">Loading…</span>
+    </div>
+  </header>
+
+  <div id="alertBanner" class="alert-banner">
+    <span class="alert-tag">LIVE ENTRY ALERTS</span>
+    <span id="alertBannerMsg" class="alert-msg">ALERTS: Waiting for LONG / SHORT entry trigger...</span>
+    <button id="clearAlertBtn" class="clear-btn" type="button">Clear</button>
+  </div>
+
+  <div class="controls">
+    <select id="symbolSelect">
+      <option value="BTCUSDT" selected>BTCUSDT</option>
+      <option value="ETHUSDT">ETHUSDT</option>
+      <option value="AVAXUSDT">AVAXUSDT</option>
+      <option value="XAUUSDT">XAUUSDT</option>
+    </select>
+    <select id="tfSelect">
+      <option value="1m">1m</option>
+      <option value="5m">5m</option>
+      <option value="15m">15m</option>
+      <option value="1h" selected>1h</option>
+      <option value="4h">4h</option>
+      <option value="1d">1d</option>
+    </select>
+    <button id="refreshBtn" class="ctrl-btn refresh-btn" type="button">Refresh</button>
+    <div id="pricePill" class="price-pill">—</div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2 id="chartTitle">Price & Key S/R Levels</h2>
+      <canvas id="chartCanvas" width="800" height="340"></canvas>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <div class="card">
+        <h2>Market & 15m Trade Plan</h2>
+        <div id="marketSummary"></div>
+      </div>
+
+      <div class="card">
+        <h2>Multi-TF Bias</h2>
+        <div id="tfGrid" class="tf-pills"></div>
+      </div>
+
+      <div class="card">
+        <h2>Supply & Demand Zones</h2>
+        <div id="zonesBox"></div>
+      </div>
+
+      <div class="card">
+        <h2>Recent Alerts</h2>
+        <div id="alertsBox" class="muted" style="font-size:12px;">No alerts logged yet.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="ios-tip">
+    <strong>Mobile Install:</strong> Android/Chrome پر <strong>Install App</strong> یا مینو سے <strong>Add to Home Screen</strong> دبائیں؛ iPhone/Safari پر <strong>Share</strong> → <strong>Add to Home Screen</strong> منتخب کریں۔
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
