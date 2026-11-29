@@ -16,9 +16,19 @@ const resetBtn = document.getElementById("resetBtn");
 const reportBtn = document.getElementById("reportBtn");
 const pngBtn = document.getElementById("pngBtn");
 const reportBox = document.getElementById("reportBox");
+const chartCanvas = document.getElementById("chartCanvas");
 
 let deferredPrompt = null;
 let lastState = null;
+
+// Interactive chart state (pan, zoom, crosshair)
+let viewCount = 80;       // number of visible candles (zoom level)
+let panOffset = 0;       // candles shifted back from latest candle
+let isDragging = false;
+let dragStartX = 0;
+let dragStartPan = 0;
+let lastTouchDist = null;
+let pointerPos = null;     // { x, y } relative to canvas CSS box
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
@@ -84,15 +94,32 @@ function calcLiquidityLevels(candles) {
   };
 }
 
+function getVisibleCandles(allCandles) {
+  if (!allCandles || allCandles.length === 0) {
+    return { slice: [], startIdx: 0, endIdx: 0 };
+  }
+  const total = allCandles.length;
+  const count = Math.max(20, Math.min(viewCount, total));
+  const maxPan = Math.max(0, total - count);
+  panOffset = Math.max(0, Math.min(panOffset, maxPan));
+
+  const endIdx = total - panOffset;
+  const startIdx = Math.max(0, endIdx - count);
+  return {
+    slice: allCandles.slice(startIdx, endIdx),
+    startIdx,
+    endIdx
+  };
+}
+
 function drawChart(candles, levels, livePrice, plan) {
-  const canvas = document.getElementById("chartCanvas");
-  const ctx = canvas.getContext("2d");
+  const ctx = chartCanvas.getContext("2d");
   const dpr = window.devicePixelRatio || 1;
-  const rect = canvas.getBoundingClientRect();
+  const rect = chartCanvas.getBoundingClientRect();
   const w = Math.max(300, rect.width || 600);
   const h = Math.max(240, rect.height || 360);
-  canvas.width = Math.floor(w * dpr);
-  canvas.height = Math.floor(h * dpr);
+  chartCanvas.width = Math.floor(w * dpr);
+  chartCanvas.height = Math.floor(h * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   ctx.fillStyle = "#121d2b";
@@ -100,10 +127,15 @@ function drawChart(candles, levels, livePrice, plan) {
 
   if (!candles || candles.length === 0) return;
 
-  const slice = candles.slice(-80);
-  const closes = slice.map((c) => c.close);
-  const ema20 = calcEMA(closes, 20);
-  const ema50 = calcEMA(closes, 50);
+  const { slice, startIdx } = getVisibleCandles(candles);
+  if (!slice.length) return;
+
+  // Compute EMAs over full series so visible EMA is accurate at startIdx
+  const fullCloses = candles.map((c) => c.close);
+  const fullEma20 = calcEMA(fullCloses, 20);
+  const fullEma50 = calcEMA(fullCloses, 50);
+  const ema20 = fullEma20.slice(startIdx, startIdx + slice.length);
+  const ema50 = fullEma50.slice(startIdx, startIdx + slice.length);
   const liq = calcLiquidityLevels(slice);
 
   const lows = slice.map((c) => c.low);
@@ -130,9 +162,11 @@ function drawChart(candles, levels, livePrice, plan) {
   minP -= pad;
   maxP += pad;
 
-  const plotW = w - 76;
+  const plotW = w - 78;
   const plotH = h - 24;
-  const yScale = (p) => 12 + (1 - (p - minP) / Math.max(maxP - minP, 1e-9)) * (plotH - 12);
+  const priceRange = Math.max(maxP - minP, 1e-9);
+  const yScale = (p) => 12 + (1 - (p - minP) / priceRange) * (plotH - 12);
+  const yToPrice = (y) => minP + (1 - (y - 12) / Math.max(plotH - 12, 1)) * priceRange;
 
   // 1. S/R zones
   if (chkSr.checked) {
@@ -261,11 +295,172 @@ function drawChart(candles, levels, livePrice, plan) {
   ctx.setLineDash([]);
 
   ctx.fillStyle = "#2d5a88";
-  ctx.fillRect(plotW + 10, yLive - 10, 64, 20);
+  ctx.fillRect(plotW + 10, yLive - 10, 66, 20);
   ctx.fillStyle = "#ffffff";
   ctx.font = "bold 10px monospace";
   ctx.fillText(fmtPrice(livePrice), plotW + 13, yLive + 3);
+
+  // 7. Crosshair & candle readout
+  if (pointerPos && pointerPos.x >= 8 && pointerPos.x <= plotW + 8 && pointerPos.y >= 12 && pointerPos.y <= plotH) {
+    const px = pointerPos.x;
+    const py = pointerPos.y;
+    const hoveredPrice = yToPrice(py);
+    const candleIdx = Math.max(0, Math.min(slice.length - 1, Math.floor((px - 8) / step)));
+    const hc = slice[candleIdx];
+
+    ctx.save();
+    ctx.strokeStyle = "rgba(226, 238, 248, 0.45)";
+    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = 1;
+
+    ctx.beginPath();
+    ctx.moveTo(px, 12);
+    ctx.lineTo(px, plotH);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(8, py);
+    ctx.lineTo(plotW + 8, py);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Right-axis price badge for crosshair
+    ctx.fillStyle = "#37474f";
+    ctx.fillRect(plotW + 10, py - 10, 66, 20);
+    ctx.fillStyle = "#ffd54f";
+    ctx.font = "bold 10px monospace";
+    ctx.fillText(fmtPrice(hoveredPrice), plotW + 13, py + 3);
+
+    // Top-left OHLC readout pill
+    if (hc) {
+      const infoText = `O: ${fmtPrice(hc.open)}  H: ${fmtPrice(hc.high)}  L: ${fmtPrice(hc.low)}  C: ${fmtPrice(hc.close)}  |  Zoom: ${slice.length}`;
+      ctx.font = "11px monospace";
+      const boxW = Math.min(plotW - 16, ctx.measureText(infoText).width + 14);
+      ctx.fillStyle = "rgba(11, 17, 26, 0.88)";
+      ctx.fillRect(12, 14, boxW, 20);
+      ctx.fillStyle = "#e6eef8";
+      ctx.fillText(infoText, 18, 28, boxW - 10);
+    }
+    ctx.restore();
+  }
 }
+
+function redrawFromCache() {
+  if (!lastState) return;
+  const tf = tfSelect.value;
+  const tfData = (lastState.timeframes && (lastState.timeframes[tf] || lastState.timeframes["1h"])) || { candles: [] };
+  drawChart(tfData.candles, lastState.mtf_levels, lastState.price, lastState.plan_15m || {});
+}
+
+// Mouse pan, zoom & crosshair events
+chartCanvas.addEventListener("mousedown", (e) => {
+  const rect = chartCanvas.getBoundingClientRect();
+  isDragging = true;
+  dragStartX = e.clientX - rect.left;
+  dragStartPan = panOffset;
+});
+
+window.addEventListener("mousemove", (e) => {
+  const rect = chartCanvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+
+  if (x >= 0 && x <= rect.width && y >= 0 && y <= rect.height) {
+    pointerPos = { x, y };
+  } else if (!isDragging) {
+    pointerPos = null;
+  }
+
+  if (isDragging && lastState) {
+    const tf = tfSelect.value;
+    const candles = (((lastState.timeframes || {})[tf] || {}).candles) || [];
+    const plotW = Math.max(100, rect.width - 78);
+    const visibleLen = Math.max(20, Math.min(viewCount, candles.length || 80));
+    const pxPerCandle = plotW / visibleLen;
+    const dx = x - dragStartX;
+    // Dragging right moves back into historical candles (increase panOffset)
+    panOffset = Math.round(dragStartPan + dx / Math.max(pxPerCandle, 2));
+    redrawFromCache();
+  } else if (pointerPos && lastState) {
+    redrawFromCache();
+  }
+});
+
+window.addEventListener("mouseup", () => {
+  isDragging = false;
+});
+
+chartCanvas.addEventListener("mouseleave", () => {
+  if (!isDragging) {
+    pointerPos = null;
+    redrawFromCache();
+  }
+});
+
+chartCanvas.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  if (!lastState) return;
+  const stepZoom = e.deltaY < 0 ? -10 : 10;
+  viewCount = Math.max(20, Math.min(120, viewCount + stepZoom));
+  redrawFromCache();
+}, { passive: false });
+
+// Touch pan, pinch-zoom & crosshair events (mobile)
+chartCanvas.addEventListener("touchstart", (e) => {
+  const rect = chartCanvas.getBoundingClientRect();
+  if (e.touches.length === 1) {
+    const t = e.touches[0];
+    const x = t.clientX - rect.left;
+    const y = t.clientY - rect.top;
+    isDragging = true;
+    dragStartX = x;
+    dragStartPan = panOffset;
+    pointerPos = { x, y };
+    lastTouchDist = null;
+  } else if (e.touches.length === 2) {
+    isDragging = false;
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    lastTouchDist = Math.hypot(dx, dy);
+  }
+}, { passive: true });
+
+chartCanvas.addEventListener("touchmove", (e) => {
+  if (!lastState) return;
+  const rect = chartCanvas.getBoundingClientRect();
+  if (e.touches.length === 1 && isDragging) {
+    e.preventDefault();
+    const t = e.touches[0];
+    const x = t.clientX - rect.left;
+    const y = t.clientY - rect.top;
+    pointerPos = { x, y };
+
+    const tf = tfSelect.value;
+    const candles = (((lastState.timeframes || {})[tf] || {}).candles) || [];
+    const plotW = Math.max(100, rect.width - 78);
+    const visibleLen = Math.max(20, Math.min(viewCount, candles.length || 80));
+    const pxPerCandle = plotW / visibleLen;
+    const dx = x - dragStartX;
+    panOffset = Math.round(dragStartPan + dx / Math.max(pxPerCandle, 2));
+    redrawFromCache();
+  } else if (e.touches.length === 2 && lastTouchDist) {
+    e.preventDefault();
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    const dist = Math.hypot(dx, dy);
+    const delta = lastTouchDist - dist;
+    if (Math.abs(delta) > 6) {
+      viewCount = Math.max(20, Math.min(120, viewCount + (delta > 0 ? 6 : -6)));
+      lastTouchDist = dist;
+      redrawFromCache();
+    }
+  }
+}, { passive: false });
+
+chartCanvas.addEventListener("touchend", () => {
+  isDragging = false;
+  lastTouchDist = null;
+});
 
 function renderAll(data) {
   lastState = data;
@@ -363,6 +558,9 @@ async function fetchMarket() {
 resetBtn.addEventListener("click", () => {
   symbolSelect.value = "BTCUSDT";
   tfSelect.value = "1h";
+  viewCount = 80;
+  panOffset = 0;
+  pointerPos = null;
   chkEmas.checked = true;
   chkAlert.checked = true;
   chkLiq.checked = true;
@@ -388,15 +586,20 @@ reportBtn.addEventListener("click", () => {
 });
 
 pngBtn.addEventListener("click", () => {
-  const canvas = document.getElementById("chartCanvas");
   const link = document.createElement("a");
   link.download = `${symbolSelect.value}_${tfSelect.value}_chart.png`;
-  link.href = canvas.toDataURL("image/png");
+  link.href = chartCanvas.toDataURL("image/png");
   link.click();
 });
 
-symbolSelect.addEventListener("change", fetchMarket);
-tfSelect.addEventListener("change", () => { if (lastState) renderAll(lastState); });
+symbolSelect.addEventListener("change", () => {
+  panOffset = 0;
+  fetchMarket();
+});
+tfSelect.addEventListener("change", () => {
+  panOffset = 0;
+  if (lastState) renderAll(lastState);
+});
 refreshBtn.addEventListener("click", fetchMarket);
 window.addEventListener("resize", () => { if (lastState) renderAll(lastState); });
 
